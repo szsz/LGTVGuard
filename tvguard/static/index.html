@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2563eb">
+<title>TV time</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<main>
+  <h1>📺 TV time <span id="pill" class="pill">…</span></h1>
+
+  <section class="card">
+    <div class="nums">
+      <div class="num"><div class="label">Used today</div><div class="value" id="used">–</div></div>
+      <div class="num"><div class="label">Remaining</div><div class="value" id="remaining">–</div></div>
+    </div>
+    <div class="progress"><div id="bar" style="width:0"></div></div>
+    <div class="sub" id="limitline"></div>
+    <div class="sub" id="modeline"></div>
+    <div class="sub hidden" id="logonly">Log-only mode: time is counted, but the TV is never stopped. Turn on “Enforce” in settings.</div>
+    <div class="err" id="err"></div>
+  </section>
+
+  <section class="card">
+    <h2>Add time for today</h2>
+    <div class="row">
+      <button data-add="15">+15 min</button>
+      <button data-add="30">+30 min</button>
+      <button data-add="60">+1 h</button>
+    </div>
+    <div class="custom">
+      <input id="custom" type="number" inputmode="numeric" placeholder="Minutes" title="Minutes to add (negative removes time)">
+      <button id="customBtn">Add</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <button class="danger" id="blockBtn">⛔ Block now</button>
+      <button id="allowBtn">Unlimited today</button>
+      <button id="autoBtn">Back to normal</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 style="display:flex;justify-content:space-between">Last 14 days <a href="/history" style="color:var(--accent);text-decoration:none;text-transform:none">Timeline &amp; apps →</a></h2>
+    <div class="chart" id="chart"></div>
+  </section>
+
+  <section class="card">
+    <h2>Activity</h2>
+    <ul class="events" id="events"></ul>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <button id="settingsBtn">⚙️ Settings</button>
+      <button id="forgetBtn" class="hidden">Forget PIN on this phone</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="settings">
+    <h2>Settings</h2>
+    <div class="field"><label>Daily minutes (Mon–Sun)</label><div class="grid7" id="budgets"></div></div>
+    <div class="field"><label>Day resets at (hour)</label><input id="s_reset" type="number" min="0" max="23"></div>
+    <div class="field"><label>Warn at minutes left (comma separated)</label><input id="s_warn"></div>
+    <label class="check"><input type="checkbox" id="s_enforce"> Enforce (stop the TV when time is up)</label>
+    <label class="check"><input type="checkbox" id="s_live"> Count live TV / HDMI too</label>
+    <label class="check"><input type="checkbox" id="s_toasts"> Show warnings on the TV screen</label>
+    <label class="check"><input type="checkbox" id="s_screen"> Show “time is up” page with QR code on the TV when blocked</label>
+    <label class="check"><input type="checkbox" id="s_ntfy"> Phone notifications (ntfy)</label>
+    <div class="sub">Subscribe in the ntfy app to: <code id="s_sub"></code></div>
+    <div class="field" style="margin-top:12px"><label>Invite link for other parents (opens with the PIN remembered)</label>
+      <code id="s_invite"></code>
+      <div class="row" style="margin-top:8px"><button id="copyInvite">Copy / share link</button><button id="newInvite">New link (old one stops working)</button></div>
+    </div>
+    <div class="field" style="margin-top:12px"><label>New PIN (leave empty to keep)</label><input id="s_pin" type="password" inputmode="numeric"></div>
+    <div class="row">
+      <button class="primary" id="saveBtn">Save</button>
+      <button id="pairBtn">Pair TV</button>
+    </div>
+    <div class="sub" id="pairline"></div>
+    <div class="err" id="serr"></div>
+  </section>
+</main>
+
+<dialog id="pinDlg">
+  <form method="dialog" id="pinForm">
+    <h2>Parent PIN</h2>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" autofocus>
+    <label class="check"><input type="checkbox" id="remember" checked> Remember on this phone</label>
+    <div class="err" id="pinErr"></div>
+    <div class="row"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="ok">OK</button></div>
+  </form>
+</dialog>
+
+<script src="/static/common.js"></script>
+<script>
+let state = null;
+
+function askPin(message) {
+  return new Promise((resolve) => {
+    const dlg = $("#pinDlg");
+    $("#pin").value = ""; $("#pinErr").textContent = message || "";
+    dlg.onclose = () => resolve(dlg.returnValue === "ok" ? $("#pin").value : null);
+    dlg.showModal();
+  });
+}
+
+// Run a protected call; on 401/403 ask for the PIN (optionally remembering this phone) and retry.
+async function guarded(path, body = {}) {
+  try { return await api(path, body); }
+  catch (e) { if (e.status !== 401) throw e; }
+  let msg = "";
+  for (;;) {
+    const pin = await askPin(msg);
+    if (pin === null) return null;
+    try {
+      if ($("#remember").checked) { await api("/api/login", { pin, remember: true }); return await api(path, body); }
+      return await api(path, { ...body, pin });
+    } catch (e) {
+      if (e.status === 403) { msg = "Wrong PIN"; continue; }
+      throw e;
+    }
+  }
+}
+
+async function act(path, body) {
+  $("#err").textContent = "";
+  try { const r = await guarded(path, body); if (r) await refresh(); }
+  catch (e) { $("#err").textContent = e.message; }
+}
+
+function render(st) {
+  state = st;
+  const d = describe(st);
+  $("#pill").className = `pill ${d.cls}`; $("#pill").textContent = d.text;
+  $("#used").textContent = fmtMin(st.used_s);
+  $("#remaining").textContent = st.mode === "allow" ? "∞" : fmtMin(st.remaining_s);
+  $("#bar").style.width = `${Math.min(100, (st.used_s / 60) / Math.max(1, st.limit_min) * 100)}%`;
+  $("#limitline").textContent = `Today's limit: ${st.limit_min} min (${st.budget_min} daily${st.bonus_min ? `, ${st.bonus_min > 0 ? "+" : ""}${st.bonus_min} extra` : ""})`;
+  $("#modeline").textContent = modeLine(st);
+  $("#logonly").classList.toggle("hidden", st.enforce);
+  $("#forgetBtn").classList.toggle("hidden", !st.remembered);
+
+  const max = Math.max(60, ...st.history.map((h) => h.used_min));
+  $("#chart").innerHTML = st.history.map((h) => `<div class="col" title="${h.day}: ${Math.round(h.used_min)} min">
+      <div class="b" style="height:${(h.used_min / max) * 100}%"></div>
+      <div class="d">${new Date(h.day + "T12:00").toLocaleDateString([], { weekday: "narrow" })}</div></div>`).join("");
+  $("#events").innerHTML = st.events.slice(0, 15).map((e) =>
+    `<li><time>${new Date(e.ts * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}</time><span>${esc(e.detail)}</span></li>`).join("")
+    || '<li class="muted">Nothing yet</li>';
+}
+
+async function refresh() {
+  try { render(await api("/api/status")); } catch (e) { $("#err").textContent = "Can't reach tvguard: " + e.message; }
+}
+
+document.querySelectorAll("[data-add]").forEach((b) => b.onclick = () => act("/api/add", { minutes: +b.dataset.add }));
+$("#customBtn").onclick = () => { const m = parseInt($("#custom").value, 10); if (m) act("/api/add", { minutes: m }); $("#custom").value = ""; };
+$("#blockBtn").onclick = () => confirm("Block the TV for the rest of the day?") && act("/api/block", {});
+$("#allowBtn").onclick = () => act("/api/allow", {});
+$("#autoBtn").onclick = () => act("/api/auto", {});
+$("#forgetBtn").onclick = async () => { await api("/api/logout", {}); refresh(); };
+
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+$("#settingsBtn").onclick = async () => {
+  const box = $("#settings");
+  if (!box.classList.contains("hidden")) { box.classList.add("hidden"); return; }
+  try {
+    const r = await guarded("/api/settings/get", {});
+    if (!r) return;
+    const s = r.settings;
+    $("#budgets").innerHTML = DAYS.map((d) => `<div><label>${d}</label><input type="number" min="0" id="b_${d}" value="${s.budget_min[d]}"></div>`).join("");
+    $("#s_reset").value = s.reset_hour; $("#s_warn").value = s.warn_minutes.join(", ");
+    $("#s_enforce").checked = s.enforce; $("#s_live").checked = s.count_live_tv; $("#s_toasts").checked = s.tv_toasts;
+    $("#s_screen").checked = s.blocked_screen;
+    $("#s_invite").textContent = r.invite_url;
+    $("#s_ntfy").checked = s.ntfy_enabled; $("#s_sub").textContent = r.ntfy_subscribe;
+    $("#pairline").textContent = r.tv_paired ? "TV is paired." : "TV not paired yet — switch the TV on, press Pair TV, then accept on the TV.";
+    box.classList.remove("hidden"); box.scrollIntoView({ behavior: "smooth" });
+  } catch (e) { $("#err").textContent = e.message; }
+};
+$("#saveBtn").onclick = async () => {
+  $("#serr").textContent = "";
+  const settings = {
+    budget_min: Object.fromEntries(DAYS.map((d) => [d, parseInt($("#b_" + d).value, 10) || 0])),
+    reset_hour: parseInt($("#s_reset").value, 10),
+    warn_minutes: $("#s_warn").value.split(",").map((x) => parseInt(x, 10)).filter((x) => x > 0),
+    enforce: $("#s_enforce").checked, count_live_tv: $("#s_live").checked,
+    tv_toasts: $("#s_toasts").checked, blocked_screen: $("#s_screen").checked, ntfy_enabled: $("#s_ntfy").checked,
+  };
+  const body = { settings };
+  if ($("#s_pin").value) body.new_pin = $("#s_pin").value;
+  try { if (await guarded("/api/settings", body)) { $("#serr").textContent = "Saved ✓"; $("#s_pin").value = ""; refresh(); } }
+  catch (e) { $("#serr").textContent = e.message; }
+};
+$("#copyInvite").onclick = async () => {
+  const url = $("#s_invite").textContent;
+  try {
+    if (navigator.share) await navigator.share({ title: "TV time", text: "Parent access for the TV timer", url });
+    else { await navigator.clipboard.writeText(url); $("#serr").textContent = "Link copied ✓"; }
+  } catch (_) {}
+};
+$("#newInvite").onclick = async () => {
+  if (!confirm("Create a new invite link? The current one will stop working (devices that already joined stay logged in).")) return;
+  try { const r = await guarded("/api/invite/new", {}); if (r) { $("#s_invite").textContent = r.invite_url; $("#serr").textContent = "New link created ✓"; } }
+  catch (e) { $("#serr").textContent = e.message; }
+};
+$("#pairBtn").onclick = async () => {
+  $("#pairline").textContent = "Look at the TV and accept the connection with the remote…";
+  try { const r = await guarded("/api/tv/pair", {}); if (r) $("#pairline").textContent = "Paired ✓"; }
+  catch (e) { $("#pairline").textContent = e.message; }
+};
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

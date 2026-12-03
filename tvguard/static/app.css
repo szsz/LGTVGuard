@@ -1,0 +1,49 @@
+:root {
+  --bg: #f5f6f8; --card: #fff; --text: #1d2330; --muted: #6b7280; --line: #e5e7eb;
+  --ok: #15803d; --ok-bg: #dcfce7; --bad: #b91c1c; --bad-bg: #fee2e2; --warn: #b45309; --warn-bg: #fef3c7;
+  --accent: #2563eb; --accent-text: #fff; --bar: #2563eb; --bar-bonus: #93c5fd; --radius: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f1115; --card: #181b22; --text: #e8eaf0; --muted: #9aa3b2; --line: #2a2f3a;
+    --ok: #4ade80; --ok-bg: #12301d; --bad: #f87171; --bad-bg: #3a1414; --warn: #fbbf24; --warn-bg: #3a2a0c;
+    --accent: #3b82f6; --bar: #3b82f6; --bar-bonus: #1e3a8a; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+main { max-width: 560px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 20px; margin: 4px 0 14px; display: flex; justify-content: space-between; align-items: center; }
+h2 { font-size: 15px; color: var(--muted); font-weight: 600; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .04em; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; }
+.pill { font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 99px; }
+.pill.ok { background: var(--ok-bg); color: var(--ok); } .pill.bad { background: var(--bad-bg); color: var(--bad); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.nums { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.num .label { color: var(--muted); font-size: 13px; } .num .value { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.progress { height: 12px; background: var(--line); border-radius: 99px; overflow: hidden; display: flex; }
+.progress > div { height: 100%; background: var(--bar); transition: width .4s; }
+.sub { color: var(--muted); font-size: 13px; margin-top: 8px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+button { font: inherit; font-weight: 600; border: 1px solid var(--line); background: var(--card); color: var(--text);
+  padding: 12px 14px; border-radius: 10px; cursor: pointer; flex: 1 1 auto; min-width: 72px; }
+button:hover, button:focus-visible { border-color: var(--accent); outline: none; }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+button.danger { color: var(--bad); }
+input, select { font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); width: 100%; }
+.custom { display: flex; gap: 8px; margin-top: 8px; } .custom input { flex: 1; }
+.chart { display: flex; align-items: flex-end; gap: 4px; height: 110px; }
+.chart .col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+.chart .b { width: 100%; background: var(--bar); border-radius: 4px 4px 0 0; min-height: 2px; }
+.chart .d { font-size: 10px; color: var(--muted); margin-top: 4px; }
+.events { list-style: none; padding: 0; margin: 0; font-size: 14px; }
+.events li { padding: 6px 0; border-bottom: 1px solid var(--line); display: flex; gap: 10px; }
+.events li:last-child { border-bottom: 0; } .events time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.muted { color: var(--muted); } .hidden { display: none !important; }
+dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); padding: 20px; width: min(92vw, 360px); }
+dialog::backdrop { background: rgba(0,0,0,.5); }
+.err { color: var(--bad); font-size: 14px; min-height: 1.2em; margin: 6px 0; }
+.grid7 { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; } .grid7 label { font-size: 12px; color: var(--muted); text-align: center; }
+.field { margin-bottom: 12px; } .field > label { display: block; font-size: 14px; margin-bottom: 4px; }
+.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; } .check input { width: auto; }
+code { font-size: 13px; word-break: break-all; }
+.grid7 input { padding: 8px 2px; text-align: center; min-width: 0; -moz-appearance: textfield; }
+.grid7 input::-webkit-outer-spin-button, .grid7 input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }

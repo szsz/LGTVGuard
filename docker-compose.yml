@@ -1,0 +1,24 @@
+services:
+  tvguard:
+    build: .
+    container_name: tvguard
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${TVGUARD_PORT:-8443}:${TVGUARD_PORT:-8443}"
+    volumes:
+      - ./data:/data
+      - ./certs:/etc/letsencrypt:ro
+
+  # HTTPS certificate (only when PUBLIC_HOSTNAME and CLOUDFLARE_API_TOKEN are set in .env):
+  # issued on first start, renewed automatically. tvguard switches to HTTPS on its own as soon
+  # as the certificate appears, and reloads it after each renewal.
+  certbot:
+    image: certbot/dns-cloudflare
+    container_name: tvguard-certbot
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./certs:/etc/letsencrypt
+      - ./certbot/run.sh:/run.sh:ro
+    entrypoint: ["/bin/sh", "/run.sh"]

@@ -1,0 +1,5 @@
+fastapi==0.*
+uvicorn==0.*
+httpx==0.*
+aiowebostv==2.0.1
+segno==1.*

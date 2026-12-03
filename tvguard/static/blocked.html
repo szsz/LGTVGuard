@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>TV time is up</title>
+<link rel="stylesheet" href="/static/app.css">
+<style>
+  /* Full-screen 'time is up' page opened on the TV by tvguard while the TV is blocked. */
+  body { font-size: 30px; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+  .wrap { text-align: center; padding: 40px; }
+  h1 { display: block; font-size: 64px; margin: 0 0 12px; }
+  .lead { font-size: 32px; color: var(--muted); margin-bottom: 36px; }
+  #qr { width: 340px; height: 340px; background: #fff; padding: 12px; border-radius: 18px; }
+  .scan { font-size: 26px; color: var(--muted); margin: 22px 0 6px; }
+  .url { font-size: 44px; font-weight: 700; letter-spacing: .02em; }
+  .done { color: var(--ok); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 id="title">⏰ TV time is up</h1>
+  <div class="lead" id="lead">No more TV for today.</div>
+  <img id="qr" src="/qr.svg" alt="" onerror="this.remove(); document.getElementById('scan').textContent = 'Parents: open this on your phone';">
+  <div class="scan" id="scan">Parents: scan with your phone, or open</div>
+  <div class="url" id="url"></div>
+</div>
+<script src="/static/common.js"></script>
+<script>
+api("/api/public-url").then((r) => { $("#url").textContent = r.url.replace(/^https?:\/\//, ""); }).catch(() => {});
+async function poll() {
+  try {
+    const st = await api("/api/status");
+    if (!st.blocked) {
+      $("#title").textContent = "✅ More TV time!";
+      $("#title").className = "done";
+      $("#lead").textContent = `${fmtMin(st.remaining_s)} added — going back…`;
+    } else {
+      $("#lead").textContent = `Used ${fmtMin(st.used_s)} today · back on at ${fmtClock(st.next_reset)}`;
+    }
+  } catch (_) {}
+}
+poll();
+setInterval(poll, 3000);
+</script>
+</body>
+</html>

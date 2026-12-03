@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>TV time</title>
+<link rel="stylesheet" href="/static/app.css">
+<style>
+  /* 10-foot UI: large type, big focus rings, works with arrow keys and the LG pointer */
+  body { font-size: 26px; }
+  main { max-width: 1100px; padding: 40px; }
+  h1 { font-size: 40px; }
+  .pill { font-size: 22px; padding: 6px 18px; }
+  .num .label { font-size: 24px; } .num .value { font-size: 88px; }
+  .progress { height: 22px; }
+  .sub { font-size: 22px; }
+  button { font-size: 28px; padding: 22px; border-width: 3px; border-radius: 16px; }
+  button:focus, button:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 6px rgba(37,99,235,.35); transform: scale(1.04); }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 18px 0; }
+  .pad button { font-size: 36px; }
+  dialog { width: 560px; }
+  #pinShow { font-size: 56px; letter-spacing: 18px; text-align: center; min-height: 72px; }
+  .err { font-size: 22px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>📺 TV time <span id="pill" class="pill">…</span></h1>
+  <section class="card">
+    <div class="nums">
+      <div class="num"><div class="label">Used today</div><div class="value" id="used">–</div></div>
+      <div class="num"><div class="label">Remaining</div><div class="value" id="remaining">–</div></div>
+    </div>
+    <div class="progress"><div id="bar" style="width:0"></div></div>
+    <div class="sub" id="modeline"></div>
+    <div class="err" id="err"></div>
+  </section>
+  <section class="card">
+    <h2>Parents (PIN)</h2>
+    <div class="row">
+      <button data-add="15" autofocus>+15 min</button>
+      <button data-add="30">+30 min</button>
+      <button data-add="60">+1 h</button>
+      <button id="allowBtn">Unlimited today</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="danger" id="blockBtn">⛔ Block now</button>
+      <button id="askBtn">🙏 Ask for more time</button>
+    </div>
+    <div class="sub" id="info"></div>
+  </section>
+</main>
+
+<dialog id="pinDlg">
+  <h2>Parent PIN</h2>
+  <div id="pinShow"></div>
+  <div class="pad" id="pad"></div>
+  <div class="err" id="pinErr"></div>
+</dialog>
+
+<script src="/static/common.js"></script>
+<script>
+// On the TV the PIN is never remembered: every protected action asks for it.
+let pinResolve = null, pinBuf = "";
+
+function showPin() { $("#pinShow").textContent = "•".repeat(pinBuf.length); }
+function closePin(value) { const r = pinResolve; pinResolve = null; $("#pinDlg").close(); if (r) r(value); }
+function askPin(msg) {
+  pinBuf = ""; showPin(); $("#pinErr").textContent = msg || "";
+  $("#pinDlg").showModal();
+  $("#pad").querySelector("button").focus();
+  return new Promise((res) => (pinResolve = res));
+}
+$("#pad").innerHTML = ["1","2","3","4","5","6","7","8","9","✕","0","OK"].map((k) => `<button data-k="${k}">${k}</button>`).join("");
+$("#pad").onclick = (e) => {
+  const k = e.target.dataset.k; if (!k) return;
+  if (k === "OK") closePin(pinBuf);
+  else if (k === "✕") { if (pinBuf) { pinBuf = pinBuf.slice(0, -1); showPin(); } else closePin(null); }
+  else if (pinBuf.length < 8) { pinBuf += k; showPin(); }
+};
+document.addEventListener("keydown", (e) => {
+  if (!pinResolve) return;
+  if (e.key >= "0" && e.key <= "9") { if (pinBuf.length < 8) { pinBuf += e.key; showPin(); } e.preventDefault(); }
+  else if (e.key === "Backspace" || e.keyCode === 461 /* LG Back */) { e.preventDefault(); if (pinBuf) { pinBuf = pinBuf.slice(0, -1); showPin(); } else closePin(null); }
+});
+
+async function withPin(path, body) {
+  let msg = "";
+  for (;;) {
+    const pin = await askPin(msg);
+    if (!pin) return null;
+    try { return await api(path, { ...body, pin }); }
+    catch (e) { if (e.status === 403) { msg = "Wrong PIN"; continue; } throw e; }
+  }
+}
+
+async function act(fn) {
+  $("#err").textContent = "";
+  try { await fn(); await refresh(); } catch (e) { $("#err").textContent = e.message; }
+}
+
+function render(st) {
+  const d = describe(st);
+  $("#pill").className = `pill ${d.cls}`; $("#pill").textContent = d.text;
+  $("#used").textContent = fmtMin(st.used_s);
+  $("#remaining").textContent = st.mode === "allow" ? "∞" : fmtMin(st.remaining_s);
+  $("#bar").style.width = `${Math.min(100, (st.used_s / 60) / Math.max(1, st.limit_min) * 100)}%`;
+  $("#modeline").textContent = modeLine(st);
+  $("#askBtn").classList.toggle("hidden", !st.notifications);  // asking goes to parents' phones
+}
+async function refresh() { try { render(await api("/api/status")); } catch (e) { $("#err").textContent = e.message; } }
+
+document.querySelectorAll("[data-add]").forEach((b) => b.onclick = () => act(() => withPin("/api/add", { minutes: +b.dataset.add })));
+$("#allowBtn").onclick = () => act(() => withPin("/api/allow", {}));
+$("#blockBtn").onclick = () => act(() => api("/api/block", {}));
+$("#askBtn").onclick = () => act(async () => {
+  const r = await api("/api/request-more", {});
+  $("#info").textContent = r.throttled ? "Already asked — give them a few minutes." : "Sent to the parents' phones ✓";
+});
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

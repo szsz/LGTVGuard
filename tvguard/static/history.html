@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TV history</title>
+<link rel="stylesheet" href="/static/app.css">
+<style>
+  :root {
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+    --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; --s0: #9ca3af;
+    --grid: #e5e7eb; --axis: #6b7280; --now: #b91c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+      --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s0: #6b7280;
+      --grid: #2a2f3a; --axis: #9aa3b2; --now: #f87171; }
+  }
+  main { max-width: 900px; }
+  .nav { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; }
+  .nav button { flex: 0 0 auto; min-width: 48px; }
+  .nav .date { flex: 1; text-align: center; font-weight: 700; font-size: 17px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .legend i.paused { opacity: .35; }
+  svg { display: block; width: 100%; overflow: visible; }
+  svg text { fill: var(--axis); font-size: 11px; font-family: inherit; }
+  svg text.lane { fill: var(--text); font-size: 12px; }
+  .tip { position: fixed; pointer-events: none; background: var(--card); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 10px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,.15); z-index: 10; white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 4px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; } td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-right: 8px; }
+  a { color: var(--accent); text-decoration: none; }
+  .hit { cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1><span>📊 TV history</span> <a href="/" style="font-size:15px">← Back</a></h1>
+
+  <section class="card">
+    <h2>Counted minutes per day</h2>
+    <div class="legend" id="legend14"></div>
+    <div id="bars"></div>
+  </section>
+
+  <div class="nav">
+    <button id="prev" aria-label="Previous day">‹</button>
+    <div class="date" id="date"></div>
+    <button id="next" aria-label="Next day">›</button>
+  </div>
+
+  <section class="card">
+    <h2>Timeline</h2>
+    <div class="legend"><span><i style="background:var(--axis)"></i>playing</span><span><i class="paused" style="background:var(--axis)"></i>open, paused</span></div>
+    <div id="timeline"></div>
+    <div class="sub" id="tlEmpty"></div>
+  </section>
+
+  <section class="card">
+    <h2>Per app</h2>
+    <table>
+      <thead><tr><th>App</th><th class="n">Counted</th><th class="n">On screen</th></tr></thead>
+      <tbody id="table"></tbody>
+    </table>
+    <div class="sub" id="total"></div>
+  </section>
+</main>
+<div class="tip hidden" id="tip"></div>
+
+<script src="/static/common.js"></script>
+<script>
+const NS = "http://www.w3.org/2000/svg";
+let data = null, sel = null;
+
+const color = (app) => `var(--s${data.apps[app] ? data.apps[app].slot : 0})`;
+const title = (app) => (data.apps[app] ? data.apps[app].title : app);
+const mins = (s) => Math.round(s / 60);
+const fmtDur = (s) => fmtMin(s);
+const dayLabel = (d, opts) => new Date(d + "T12:00").toLocaleDateString([], opts);
+
+function el(name, attrs, parent) {
+  const e = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+// Rect with only the top (or right) end rounded: data end round, baseline end square.
+function endRoundedRect(x, y, w, h, r, side, attrs, parent) {
+  r = Math.min(r, side === "top" ? h : w, side === "top" ? w / 2 : h / 2);
+  const d = side === "top"
+    ? `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`
+    : `M${x},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h - r}Q${x + w},${y + h} ${x + w - r},${y + h}H${x}Z`;
+  return el("path", { d, ...attrs }, parent);
+}
+
+// --- tooltip ----------------------------------------------------------------------------
+const tip = $("#tip");
+function hover(node, html) {
+  const show = (e) => {
+    tip.innerHTML = html; tip.classList.remove("hidden");
+    const x = (e.touches ? e.touches[0] : e).clientX, y = (e.touches ? e.touches[0] : e).clientY;
+    tip.style.left = Math.min(x + 12, innerWidth - tip.offsetWidth - 8) + "px";
+    tip.style.top = (y - tip.offsetHeight - 12) + "px";
+  };
+  node.addEventListener("mousemove", show);
+  node.addEventListener("touchstart", show, { passive: true });
+  node.addEventListener("mouseleave", () => tip.classList.add("hidden"));
+}
+document.addEventListener("touchstart", (e) => { if (!e.target.closest(".hit")) tip.classList.add("hidden"); }, { passive: true });
+
+// --- 14-day stacked bars ----------------------------------------------------------------
+function renderBars() {
+  const box = $("#bars"); box.innerHTML = "";
+  const W = box.clientWidth, H = 170, top = 10, bottom = 22, left = 30;
+  const days = data.days;
+  const max = Math.max(60, ...days.map((d) => d.used_s / 60));
+  const step = Math.ceil(max / 3 / 15) * 15;
+  const yMax = step * 3;
+  const y = (m) => top + (H - top - bottom) * (1 - m / yMax);
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": "Counted minutes per day, by app" }, box);
+  for (let m = 0; m <= yMax; m += step) {
+    el("line", { x1: left, x2: W, y1: y(m), y2: y(m), stroke: "var(--grid)", "stroke-width": 1 }, svg);
+    el("text", { x: left - 6, y: y(m) + 4, "text-anchor": "end" }, svg).textContent = m;
+  }
+  const slot = (W - left) / days.length, bw = Math.min(28, slot * 0.6);
+  const legendApps = new Set();
+  days.forEach((d, i) => {
+    const x = left + i * slot + (slot - bw) / 2;
+    const apps = Object.entries(d.apps).filter(([, s]) => s >= 30).sort((a, b) => data.apps[a[0]].slot - data.apps[b[0]].slot);
+    const other = Math.max(0, d.used_s - apps.reduce((t, [, s]) => t + s, 0));
+    if (other >= 60) apps.push(["_other", other]);
+    let acc = 0;
+    apps.forEach(([app, s], j) => {
+      const m = s / 60, y0 = y(acc), y1 = y(acc + m);
+      const h = Math.max(1, y0 - y1 - (j ? 2 : 0));  // 2px surface gap between stacked fills
+      const fill = app === "_other" ? "var(--s0)" : color(app);
+      const r = j === apps.length - 1
+        ? endRoundedRect(x, y1, bw, h, 4, "top", { fill }, svg)
+        : el("rect", { x, y: y1, width: bw, height: h, fill }, svg);
+      r.classList.add("hit");
+      hover(r, `<b>${dayLabel(d.day, { weekday: "short", day: "numeric", month: "short" })}</b><br>${esc(app === "_other" ? "Unattributed" : title(app))}: ${mins(s)} min<br>Total: ${mins(d.used_s)} min`);
+      r.addEventListener("click", () => select(d.day));
+      if (app !== "_other") legendApps.add(app);
+      acc += m;
+    });
+    const hit = el("rect", { x: left + i * slot, y: top, width: slot, height: H - top - bottom, fill: "transparent" }, svg);
+    hit.classList.add("hit");
+    hit.addEventListener("click", () => select(d.day));
+    hover(hit, `<b>${dayLabel(d.day, { weekday: "short", day: "numeric", month: "short" })}</b><br>${mins(d.used_s)} min counted`);
+    svg.insertBefore(hit, svg.firstChild.nextSibling);
+    const lbl = el("text", { x: left + i * slot + slot / 2, y: H - 6, "text-anchor": "middle" }, svg);
+    lbl.textContent = dayLabel(d.day, { weekday: "narrow" });
+    if (d.day === sel) { lbl.setAttribute("font-weight", "700"); lbl.style.fill = "var(--text)"; }
+  });
+  $("#legend14").innerHTML = [...legendApps].sort((a, b) => data.apps[a].slot - data.apps[b].slot)
+    .map((a) => `<span><i style="background:${color(a)}"></i>${esc(title(a))}</span>`).join("") || "<span>No viewing recorded yet</span>";
+}
+
+// --- day timeline (one lane per app) ----------------------------------------------------
+function renderTimeline() {
+  const d = data.days.find((x) => x.day === sel);
+  const box = $("#timeline"); box.innerHTML = "";
+  const lanes = [...new Set(d.segments.map((s) => s[0]))].sort((a, b) => data.apps[a].slot - data.apps[b].slot);
+  $("#tlEmpty").textContent = lanes.length ? "" : "Nothing watched on this day.";
+  if (!lanes.length) return;
+  const W = box.clientWidth, left = Math.min(110, W * 0.28), laneH = 26, top = 4, axisH = 22;
+  const H = top + lanes.length * laneH + axisH;
+  const t0 = d.start, t1 = d.start + 86400;
+  // zoom to the part of the day with activity (whole hours, at least 6 h)
+  let a = Math.min(...d.segments.map((s) => s[2])), b = Math.max(...d.segments.map((s) => s[3]));
+  a = Math.max(t0, Math.floor((a - 1800) / 3600) * 3600); b = Math.min(t1, Math.ceil((b + 1800) / 3600) * 3600);
+  if (b - a < 6 * 3600) { const mid = (a + b) / 2; a = Math.max(t0, mid - 3 * 3600); b = Math.min(t1, a + 6 * 3600); }
+  const x = (t) => left + (W - left - 4) * (t - a) / (b - a);
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": "Timeline of apps used" }, box);
+  const hours = (b - a) / 3600, every = hours > 12 ? 3 : hours > 6 ? 2 : 1;
+  for (let t = Math.ceil(a / 3600) * 3600; t <= b; t += 3600) {
+    const h = new Date(t * 1000).getHours();
+    if (h % every) continue;
+    el("line", { x1: x(t), x2: x(t), y1: top, y2: H - axisH, stroke: "var(--grid)" }, svg);
+    el("text", { x: x(t), y: H - 6, "text-anchor": "middle" }, svg).textContent = `${String(h).padStart(2, "0")}:00`;
+  }
+  lanes.forEach((app, i) => {
+    const yy = top + i * laneH;
+    const name = title(app);
+    el("text", { x: 0, y: yy + laneH / 2 + 4, class: "lane" }, svg).textContent = name.length > 14 ? name.slice(0, 13) + "…" : name;
+    d.segments.filter((s) => s[0] === app).forEach(([, playing, s0, s1]) => {
+      const x0 = x(Math.max(a, s0)), w = Math.max(2, x(Math.min(b, s1)) - x0);
+      const r = el("rect", { x: x0, y: yy + 5, width: w, height: laneH - 10, rx: Math.min(4, w / 2),
+        fill: color(app), "fill-opacity": playing ? 1 : 0.35 }, svg);
+      r.classList.add("hit");
+      hover(r, `<b>${esc(name)}</b> · ${playing ? "playing" : "open, paused"}<br>${fmtClock(s0)}–${fmtClock(s1)} · ${fmtDur(s1 - s0)}`);
+    });
+  });
+  if (data.now > a && data.now < b) {
+    el("line", { x1: x(data.now), x2: x(data.now), y1: top, y2: H - axisH, stroke: "var(--now)", "stroke-width": 2, "stroke-dasharray": "3 3" }, svg);
+  }
+}
+
+// --- per-app table (also the accessible view of both charts) ---------------------------
+function renderTable() {
+  const d = data.days.find((x) => x.day === sel);
+  const onScreen = {};
+  d.segments.forEach(([app, , s0, s1]) => (onScreen[app] = (onScreen[app] || 0) + (s1 - s0)));
+  const apps = [...new Set([...Object.keys(d.apps), ...Object.keys(onScreen)])]
+    .sort((p, q) => (d.apps[q] || 0) - (d.apps[p] || 0) || (onScreen[q] || 0) - (onScreen[p] || 0));
+  $("#table").innerHTML = apps.map((a) => `<tr><td><i style="background:${color(a)}"></i>${esc(title(a))}</td>
+      <td class="n">${fmtMin(d.apps[a] || 0)}</td><td class="n">${fmtMin(onScreen[a] || 0)}</td></tr>`).join("")
+    || '<tr><td colspan="3" class="muted">Nothing watched on this day.</td></tr>';
+  $("#total").textContent = `Counted against the daily limit: ${fmtMin(d.used_s)}. “On screen” includes paused time.`;
+}
+
+function select(day) {
+  sel = day;
+  const i = data.days.findIndex((d) => d.day === sel);
+  $("#date").textContent = dayLabel(sel, { weekday: "long", day: "numeric", month: "long" });
+  $("#prev").disabled = i <= 0; $("#next").disabled = i >= data.days.length - 1;
+  renderBars(); renderTimeline(); renderTable();
+}
+$("#prev").onclick = () => { const i = data.days.findIndex((d) => d.day === sel); if (i > 0) select(data.days[i - 1].day); };
+$("#next").onclick = () => { const i = data.days.findIndex((d) => d.day === sel); if (i < data.days.length - 1) select(data.days[i + 1].day); };
+
+async function load() {
+  data = await api("/api/history?days=14");
+  select(sel && data.days.some((d) => d.day === sel) ? sel : data.days[data.days.length - 1].day);
+}
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => data && select(sel), 150); });
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>
